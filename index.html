@@ -928,7 +928,11 @@ const Net=(()=>{
   N.send=m=>put(conn,m);
   // a plain record of each connection step, shown under Menu > Connection details
   const note=t=>{N.log.push(new Date().toTimeString().slice(0,8)+'  '+t);if(N.log.length>40)N.log.shift();const e=$('netLog');if(e)e.textContent=N.log.join('\n')};
-  const watchIce=(c,who)=>c.on('iceStateChanged',x=>note(who+': direct link '+x));
+  const watchIce=(c,who)=>{c.on('iceStateChanged',x=>note(who+': direct link '+x));
+    // which kinds of route this phone found: local network, internet, or relay
+    const seen=new Set(),kind={host:'local network',srflx:'internet',prflx:'internet',relay:'relay'};
+    try{c.peerConnection.addEventListener('icecandidate',e=>{const k=e.candidate&&kind[e.candidate.type];if(k&&!seen.has(k)){seen.add(k);note('Route found: '+k)}
+      if(!e.candidate&&!seen.has('relay')&&!seen.has('done')){seen.add('done');note('No relay available')}})}catch(e){}};
   function kill(){clearTimeout(timer);clearInterval(beat);const p=peer;peer=null;conn=null;conns.clear();N.ok=N.live=false;if(p)try{p.destroy()}catch(e){}}
   N.stop=()=>{run++;kill();N.log=[];N.rival=null;N.msg='';tries=0};
   function status(m){N.msg=m;ui()}
@@ -952,7 +956,10 @@ const Net=(()=>{
         if(e.type==='unavailable-id'){N.live=false;N.msg='Reclaiming your link. This can take a minute…';ui();again(3500)}
         else if(['network','server-error','socket-error','socket-closed','ssl-unavailable'].includes(e.type)&&!N.live){N.msg='Can’t reach the introduction server. Retrying…';ui();again(4000)}
         else if(p.destroyed)again(3000)});
-      beat=setInterval(()=>{const now=Date.now(),had=conns.size;for(const s of[...conns.values()]){s.n=0;if(now-s.at>14000||!s.tok&&now-s.born>10000){conns.delete(s.c);try{s.c.close()}catch(e){}presence();N.sync()}else put(s.c,{t:'ping'})}
+      beat=setInterval(()=>{const now=Date.now(),had=conns.size;for(const s of[...conns.values()]){s.n=0;
+          // still linking: networks can take a while, so allow 45 seconds before giving up
+          if(!s.c.open&&!s.up){if(now-s.born<45000)continue}else if(!s.up){s.up=true;s.at=s.born=now}
+          if(now-s.at>14000||!s.tok&&now-s.born>10000){conns.delete(s.c);try{s.c.close()}catch(e){}presence();N.sync()}else put(s.c,{t:'ping'})}
         if(had&&!conns.size)hostUp()},3000);
     }).catch(()=>{if(me===run){N.msg='Couldn’t load the connection library. Retrying…';note('Library blocked or no internet');ui();timer=setTimeout(()=>{if(me===run)hostUp()},4000)}})}
   function presence(){let r=false,w=0;for(const s of conns.values())if(s.tok){if(s.play)r=true;else w++}
@@ -975,7 +982,7 @@ const Net=(()=>{
   N.join=code=>{N.stop();status('Connecting to your friend…');guestUp(code)};
   function guestUp(code){const me=++run;let found=false;kill();note('Loading the connection library');ui();
     const retry=(ms,msg)=>{if(me!==run)return;N.ok=false;tries++;status(msg||(tries>3?'Still trying. Ask your friend to keep the game open':'Reconnecting…'));clearTimeout(timer);timer=setTimeout(()=>{if(me===run)guestUp(code)},ms)};
-    timer=setTimeout(()=>{note(found?'Timed out linking the two phones':'Timed out');retry(1500,found?'Your networks won’t link directly. Try the same Wi-Fi':'')},20000);
+    timer=setTimeout(()=>{note(found?'Timed out linking the two phones':'Timed out');retry(1500,found?'Your networks won’t link directly. Try the same Wi-Fi':'')},40000);
     need().then(()=>{if(me!==run)return;note('Contacting the introduction server');const p=peer=new Peer({debug:0});
       p.on('open',()=>{if(me!==run)return;found=true;note('Looking for your friend’s phone');const c=conn=p.connect(PRE+code,{reliable:true,serialization:'json'});
         watchIce(c,'Host');
