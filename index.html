@@ -2,6 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- Only this page's code and one pinned library may run, and the page may only talk to the PeerJS introduction server -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js; style-src 'unsafe-inline'; img-src data: blob:; worker-src blob:; connect-src https://0.peerjs.com wss://0.peerjs.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <meta name="theme-color" content="#2c4f49">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -619,7 +622,8 @@ const store={get(k){try{return JSON.parse(localStorage.getItem('skitter.'+k))}ca
 const live={get(){try{return sessionStorage.getItem('skitter.live')}catch(e){return null}},set(v){try{v?sessionStorage.setItem('skitter.live',v):sessionStorage.removeItem('skitter.live')}catch(e){}}};
 const rid=n=>{const a='abcdefghjkmnpqrstuvwxyz23456789';return[...crypto.getRandomValues(new Uint8Array(n))].map(x=>a[x%a.length]).join('')};
 const calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
-const cleanName=s=>String(s||'').replace(/\s+/g,' ').trim().slice(0,16);
+// names come from other people: cap them, and drop control, invisible and text-direction characters
+const cleanName=s=>(typeof s==='string'?s:'').slice(0,80).replace(/[\p{C}\u2028\u2029]/gu,' ').replace(/\s+/g,' ').trim().slice(0,16);
 
 // me: 0 ivory, 1 ebony, -1 watching. In local play the seat follows the turn.
 const M={mode:'home',me:0,lv:0,g:1,names:['Ivory','Ebony'],on:[true,true],code:'',link:'',away:false,watch:0};
@@ -827,13 +831,15 @@ function ui(){
   let s;
   if(S.winner!==null)s=S.winner===2?'Draw':online&&S.winner===M.me?'You win':M.names[S.winner]+' wins';
   else if(M.mode==='guest'&&!Net.ok)s=Net.msg||'Reconnecting…';
-  else if(M.mode==='host'&&!Net.rival)s='Waiting for a friend to join';
+  else if(M.mode==='host'&&!Net.live&&!M.on[opp])s=Net.msg||'Getting your link ready…';
+  else if(M.mode==='host'&&!Net.rival)s='Link is live. Waiting for a friend';
   else if(net&&M.me>=0&&!mt&&!M.on[opp])s='Waiting for '+M.names[opp]+' to reconnect';
   else if(M.mode==='guest'&&M.away)s='Host has stepped away';
   else if(sel)s=sel.carry&&sel.carry.length?(sel.targets.length?'Tap a space, or a bug to carry':'Tap a bug to carry'):sel.foe?'Choose where to carry it':'Tap a glowing space';
   else if(mt&&S.placed[S.turn]===3&&S.hand[S.turn].Q)s='Your queen must go down now';
   else if(mt)s=online?'Your turn':M.names[S.turn]+' to play';
   else s=M.names[S.turn]+(M.mode==='bot'?' is thinking…':'’s turn');
+  if($('netLine'))$('netLine').textContent=Net.live?'Your link is live. Keep this page open so your friend can join.':Net.msg||'Getting your link ready…';
   if($('status').textContent!==s)$('status').textContent=s;
   $('status').classList.toggle('go',mt&&S.winner===null)}
 function homeUI(){
@@ -858,14 +864,17 @@ function newOnline(replace){
       const names=['Friend','Friend'];names[me]=n;startHost({ext:wantExt(),code:rid(10),g:1,acts:[],me,names,rival:null});shareSheet()},true),btn('Cancel',shut))}
 function startHost(h){load(h.acts,h.ext);M.code=h.code;M.g=h.g;M.me=h.me;M.names=h.names;M.on=[false,false];M.on[M.me]=true;M.watch=0;
   M.link=location.href.split('#')[0]+'#'+M.code;enter('host');Net.host(h.rival);ui();save();if(!h.rival)shareSheet()}
+function netSheet(){const p=el('p',{id:'netLog',textContent:Net.log.join('\n'),style:'white-space:pre-wrap;font-size:14px;color:var(--bone);-webkit-user-select:text;user-select:text'});
+  sheet(el('h2',{textContent:'Connection details'}),el('p',{textContent:'If joining fails, the last few lines show where it stopped.'}),p,
+    btn('Copy',async()=>{try{await navigator.clipboard.writeText(Net.log.join('\n'));toast('Copied')}catch(e){toast('Select the text to copy it')}},true),btn('Back to the board',shut))}
 function shareSheet(){sheetTag='share';
   const inp=el('input',{value:M.link,readOnly:true,'aria-label':'Game link',onclick(){this.select()}});
   const copy=async()=>{try{await navigator.clipboard.writeText(M.link)}catch(e){inp.select();document.execCommand('copy')}toast('Link copied')};
-  const k=[el('h2',{textContent:'Send this link'}),el('p',{textContent:'The first friend to open it plays you. Anyone after that watches.'})];
+  const k=[el('h2',{textContent:'Send this link'}),el('p',{textContent:'The first friend to open it plays you. Anyone after that watches. Opening it yourself just brings you back here.'}),el('p',{id:'netLine',style:'color:var(--bone);font-weight:650'})];
   if(location.protocol!=='https:')k.push(el('p',{className:'warn',textContent:'This page isn’t online yet, so the link only works once you’ve uploaded it to GitHub Pages.'}));
   k.push(inp);
   if(navigator.share)k.push(btn('Share link',()=>navigator.share({title:'Skitter',text:'Play me at Skitter',url:M.link}).catch(()=>{}),true));
-  k.push(btn('Copy link',copy,!navigator.share),btn('Back to the board',shut));sheet(...k)}
+  k.push(btn('Copy link',copy,!navigator.share),btn('Back to the board',shut));sheet(...k);ui()}
 function startGuest(code){
   M.code=code;M.link=location.href;M.me=-1;M.names=[...SIDE];M.on=[false,false];M.g=0;load([]);
   const inp=el('input',{id:'nm',maxLength:16,value:store.get('name')||'',placeholder:'Your name',autocomplete:'off'});
@@ -874,7 +883,7 @@ function startGuest(code){
   sheet(el('h2',{textContent:'You’re invited to play'}),el('p',{textContent:'Two players, a swarm of bugs, and one rule: trap the other queen.'}),el('label',{htmlFor:'nm',textContent:'Your name'}),inp,btn('Join the game',go,true),btn('How to play',()=>help(()=>startGuest(code))))}
 function menu(){
   const k=[el('h2',{textContent:'Menu'})];
-  if(linked())k.push(btn('Share the link',shareSheet));
+  if(linked())k.push(btn('Share the link',shareSheet),btn('Connection details',netSheet));
   if(M.mode==='local'&&S.acts.length)k.push(btn('Undo last move',()=>{load(S.acts.slice(0,-1),S.ext);save();shut();ui();frameHive()}));
   if(M.mode==='bot'&&S.acts.some((a,i)=>i>=M.me))k.push(btn('Undo my last move',()=>{let a=S.acts.slice(0,-1);while(a.length&&Rules.from(a,S.ext).turn!==M.me)a.pop();
     load(a,S.ext);save();shut();ui();frameHive();botTurn()}));
@@ -910,29 +919,42 @@ $('bMenu').onclick=menu;$('bCam').onclick=()=>{user.zoom=1;user.px=user.pz=0;cam
 /* --- online play: phones talk directly over WebRTC, and the host is the referee --- */
 const Net=(()=>{
   const PRE='skitter-g1-',LIB='https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
-  const N={ok:false,msg:'',rival:null};let peer=null,conn=null,conns=new Map(),run=0,seen=0,timer=0,beat=0,tries=0;
-  const token=(()=>{let t=store.get('token');if(!t){t=rid(20);store.set('token',t)}return t})();
+  const N={ok:false,msg:'',rival:null,live:false,log:[]};let peer=null,conn=null,conns=new Map(),run=0,seen=0,timer=0,beat=0,tries=0;
+  // a separate secret for every game, so one host can't use it to take your seat in another
+  const secret=code=>{let l=store.get('seats');if(!Array.isArray(l))l=[];let e=l.find(x=>x&&x[0]===code);if(!e){e=[code,rid(20)];store.set('seats',l.concat([e]).slice(-20))}return e[1]};
+  const MAXC=12;N.load=()=>conns.size;
   let lib;const need=()=>window.Peer?Promise.resolve():lib=lib||new Promise((y,n)=>{const s=document.createElement('script');s.src=LIB;s.onload=y;s.onerror=()=>{lib=null;s.remove();n()};document.head.append(s)});
   const put=(c,m)=>{try{if(c&&c.open)c.send(m)}catch(e){}};
   N.send=m=>put(conn,m);
-  function kill(){clearTimeout(timer);clearInterval(beat);const p=peer;peer=null;conn=null;conns.clear();N.ok=false;if(p)try{p.destroy()}catch(e){}}
-  N.stop=()=>{run++;kill();N.rival=null;N.msg='';tries=0};
+  // a plain record of each connection step, shown under Menu > Connection details
+  const note=t=>{N.log.push(new Date().toTimeString().slice(0,8)+'  '+t);if(N.log.length>40)N.log.shift();const e=$('netLog');if(e)e.textContent=N.log.join('\n')};
+  const watchIce=(c,who)=>c.on('iceStateChanged',x=>note(who+': direct link '+x));
+  function kill(){clearTimeout(timer);clearInterval(beat);const p=peer;peer=null;conn=null;conns.clear();N.ok=N.live=false;if(p)try{p.destroy()}catch(e){}}
+  N.stop=()=>{run++;kill();N.log=[];N.rival=null;N.msg='';tries=0};
   function status(m){N.msg=m;ui()}
   /* host */
   N.host=rival=>{N.stop();N.rival=rival;hostUp()};
-  function hostUp(){const me=++run;kill();
-    need().then(()=>{if(me!==run)return;
-      const p=peer=new Peer(PRE+M.code,{debug:0}),again=ms=>{clearTimeout(timer);timer=setTimeout(()=>{if(me===run)hostUp()},ms)};
-      p.on('connection',c=>{if(me!==run)return c.close();
-        const s={c,at:Date.now(),tok:null,play:false};conns.set(c,s);
-        c.on('data',m=>{if(me===run)hear(s,m)});
+  function hostUp(){const me=++run;kill();N.msg='Getting your link ready…';note('Loading the connection library');ui();
+    need().then(()=>{if(me!==run)return;note('Registering your link');
+      // the same token every time, so the server knows it is still us after a reload or an app switch
+      const p=peer=new Peer(PRE+M.code,{debug:0,token:secret('host-'+M.code)}),again=ms=>{clearTimeout(timer);timer=setTimeout(()=>{if(me===run)hostUp()},ms)};
+      p.on('open',()=>{if(me!==run)return;N.live=true;N.msg='';note('Your link is live');ui()});
+      p.on('connection',c=>{
+        // refuse extra connections, and any format but plain JSON
+        if(me!==run||conns.size>=MAXC||c.serialization!=='json')return c.close();
+        const s={c,at:Date.now(),born:Date.now(),n:0,tok:null,play:false};conns.set(c,s);note('Someone opened your link');watchIce(c,'Friend');
+        c.on('data',m=>{if(me!==run||!conns.has(c))return;
+          if(++s.n>60){conns.delete(c);c.close();presence();return N.sync()} // flooding
+          hear(s,m)});
         const bye=()=>{if(me===run&&conns.delete(c)){presence();N.sync()}};c.on('close',bye);c.on('error',bye)});
-      p.on('disconnected',()=>{if(me===run)setTimeout(()=>{if(me===run&&peer===p&&!p.destroyed&&p.disconnected)try{p.reconnect()}catch(e){again(1000)}},2000)});
-      p.on('error',e=>{if(me!==run)return;
-        if(e.type==='unavailable-id')again(3500);
+      p.on('disconnected',()=>{if(me!==run)return;N.live=false;N.msg='Lost the internet for a moment. Reconnecting…';note('Lost the introduction server');ui();setTimeout(()=>{if(me===run&&peer===p&&!p.destroyed&&p.disconnected)try{p.reconnect()}catch(e){again(1000)}},2000)});
+      p.on('error',e=>{if(me!==run)return;note('Problem: '+e.type);
+        if(e.type==='unavailable-id'){N.live=false;N.msg='Reclaiming your link. This can take a minute…';ui();again(3500)}
+        else if(['network','server-error','socket-error','socket-closed','ssl-unavailable'].includes(e.type)&&!N.live){N.msg='Can’t reach the introduction server. Retrying…';ui();again(4000)}
         else if(p.destroyed)again(3000)});
-      beat=setInterval(()=>{const now=Date.now();for(const s of[...conns.values()]){if(now-s.at>14000){conns.delete(s.c);try{s.c.close()}catch(e){}presence();N.sync()}else put(s.c,{t:'ping'})}},3000);
-    }).catch(()=>{if(me===run){toast('No internet connection. Retrying…');timer=setTimeout(()=>{if(me===run)hostUp()},4000)}})}
+      beat=setInterval(()=>{const now=Date.now(),had=conns.size;for(const s of[...conns.values()]){s.n=0;if(now-s.at>14000||!s.tok&&now-s.born>10000){conns.delete(s.c);try{s.c.close()}catch(e){}presence();N.sync()}else put(s.c,{t:'ping'})}
+        if(had&&!conns.size)hostUp()},3000);
+    }).catch(()=>{if(me===run){N.msg='Couldn’t load the connection library. Retrying…';note('Library blocked or no internet');ui();timer=setTimeout(()=>{if(me===run)hostUp()},4000)}})}
   function presence(){let r=false,w=0;for(const s of conns.values())if(s.tok){if(s.play)r=true;else w++}
     M.on[M.me^1]=r;M.on[M.me]=true;M.watch=w}
   function hear(s,m){
@@ -951,19 +973,20 @@ const Net=(()=>{
     for(const s of conns.values())if(s.tok)put(s.c,{t:'state',ext:S.ext,g:M.g,acts:S.acts,me:s.play?M.me^1:-1,names:M.names,on:M.on,watch:M.watch,away:away===true});ui()};
   /* guest */
   N.join=code=>{N.stop();status('Connecting to your friend…');guestUp(code)};
-  function guestUp(code){const me=++run;kill();ui();
-    const retry=(ms,msg)=>{if(me!==run)return;N.ok=false;tries++;status(msg||(tries>3?'Still trying. Try Wi-Fi, or ask your friend to open the game':'Reconnecting…'));clearTimeout(timer);timer=setTimeout(()=>{if(me===run)guestUp(code)},ms)};
-    timer=setTimeout(()=>retry(200),16000);
-    need().then(()=>{if(me!==run)return;const p=peer=new Peer({debug:0});
-      p.on('open',()=>{if(me!==run)return;const c=conn=p.connect(PRE+code,{reliable:true});
-        c.on('open',()=>{if(me===run)put(c,{t:'hello',token,name:store.get('name')||''})});
+  function guestUp(code){const me=++run;let found=false;kill();note('Loading the connection library');ui();
+    const retry=(ms,msg)=>{if(me!==run)return;N.ok=false;tries++;status(msg||(tries>3?'Still trying. Ask your friend to keep the game open':'Reconnecting…'));clearTimeout(timer);timer=setTimeout(()=>{if(me===run)guestUp(code)},ms)};
+    timer=setTimeout(()=>{note(found?'Timed out linking the two phones':'Timed out');retry(1500,found?'Your networks won’t link directly. Try the same Wi-Fi':'')},20000);
+    need().then(()=>{if(me!==run)return;note('Contacting the introduction server');const p=peer=new Peer({debug:0});
+      p.on('open',()=>{if(me!==run)return;found=true;note('Looking for your friend’s phone');const c=conn=p.connect(PRE+code,{reliable:true,serialization:'json'});
+        watchIce(c,'Host');
+        c.on('open',()=>{if(me===run)note('Connected');if(me===run)put(c,{t:'hello',token:secret(code),name:store.get('name')||''})});
         c.on('data',m=>{if(me!==run||!m)return;seen=Date.now();if(m.t==='state')take(m)});
         c.on('close',()=>retry(1500))});
-      p.on('error',e=>retry(e.type==='peer-unavailable'?3500:2500,e.type==='peer-unavailable'?'Waiting for your friend to open the game':''));
+      p.on('error',e=>{if(me!==run)return;note('Problem: '+e.type);found=false;retry(e.type==='peer-unavailable'?3500:2500,e.type==='peer-unavailable'?'Waiting for your friend to open the game':'')});
       beat=setInterval(()=>{if(N.ok){put(conn,{t:'ping'});if(Date.now()-seen>14000)retry(100)}},3000);
-    }).catch(()=>retry(4000,'No internet connection. Retrying…'))}
+    }).catch(()=>{note('Library blocked or no internet');retry(4000,'Couldn’t load the connection library. Retrying…')})}
   function take(m){
-    if(!Array.isArray(m.acts)||!Array.isArray(m.names)||!Array.isArray(m.on))return;
+    if(!Array.isArray(m.acts)||m.acts.length>1500||!Array.isArray(m.names)||!Array.isArray(m.on)||!Number.isInteger(m.g))return;
     clearTimeout(timer);const first=!N.ok;N.ok=true;tries=0;N.msg='';
     M.me=m.me===0||m.me===1?m.me:-1;M.names=[0,1].map(i=>cleanName(m.names[i])||SIDE[i]);M.on=[!!m.on[0],!!m.on[1]];M.watch=m.watch|0;M.away=!!m.away;
     const ext=m.g===M.g&&S.ext===!!m.ext&&S.acts.every((a,i)=>JSON.stringify(a)===JSON.stringify(m.acts[i]));
@@ -973,7 +996,7 @@ const Net=(()=>{
     if(first&&M.me<0)toast('Both seats are taken, so you’re watching');
     ui();frameHive()}
   N.wake=()=>{
-    if(M.mode==='host'){if(!peer||peer.destroyed)hostUp();else{for(const s of conns.values())s.at=Date.now();if(peer.disconnected)try{peer.reconnect()}catch(e){hostUp()}N.sync()}}
+    if(M.mode==='host'){if(!peer||peer.destroyed||!conns.size)hostUp();else{for(const s of conns.values())s.at=Date.now();if(peer.disconnected)try{peer.reconnect()}catch(e){hostUp()}N.sync()}}
     if(M.mode==='guest'&&(!N.ok||Date.now()-seen>7000))guestUp(M.code)};
   return N})();
 document.addEventListener('visibilitychange',()=>{if(document.hidden){if(M.mode==='host')Net.sync(true)}else{last=0;kick();Net.wake()}});
