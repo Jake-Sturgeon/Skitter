@@ -71,6 +71,7 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--coral);outline-
 .seg button{min-height:46px;border-radius:12px;background:var(--pine2);font-weight:600;font-size:15px}
 .seg button[aria-pressed=true]{background:var(--bone);color:var(--pine)}
 .seg.two{grid-template-columns:1fr 1fr}
+.row{display:flex;gap:8px;margin-bottom:10px}.row .btn{flex:1;min-width:0}.bin{flex:none;width:52px;border-radius:14px;background:var(--pine2);display:grid;place-items:center}.bin svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .lv{text-align:left;position:relative;padding:10px 16px}.lv b,.lv span{display:block}.lv span{font-weight:500;font-size:14px;color:var(--dim)}
 .lv i{position:absolute;right:14px;top:11px;font-style:normal;font-size:13px;color:#a9e6a4}
 .bug{display:grid;grid-template-columns:58px 1fr;gap:12px;align-items:center;margin-bottom:10px}
@@ -861,10 +862,19 @@ function homeUI(){
   shut();ui();resize()}
 function enter(mode){ask++;M.mode=mode;live.set(mode);cam.yaw=0;cam.pit=1.02;user.zoom=1;user.px=user.pz=0;shut();ui();resize()}
 function startLocal(acts,ext){load(acts,ext);M.names=[...SIDE];M.on=[true,true];M.watch=0;enter('local');save()}
+function binBtn(r){const b=el('button',{type:'button',className:'bin','aria-label':'Delete game '+(r.with?'with '+r.with:''),onclick:()=>askDelete(r)});
+  b.innerHTML='<svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10 11v5M14 11v5"/></svg>';return b}
+function askDelete(r){const own=r.mine!==false,done=t=>{Rooms.del(r.code);toast(t);Rooms.all().length?roomList():shut()};
+  const go=btn(own?'Delete for everyone':'Remove from my list',async()=>{if(!own)return done('Removed');
+    go.disabled=true;go.textContent='Deleting…';const x=await Net.erase(r);
+    if(x==='fail'){toast('Can’t reach the relay. Nothing was deleted');return roomList()}
+    done(x==='notmine'?'Removed from your list':'Game deleted')},true);
+  sheet(el('h2',{textContent:own?'Delete this game?':'Remove this game?'}),
+    el('p',{textContent:own?'It goes for both of you and the link stops working. This can’t be undone.':'It leaves your list, but your friend keeps the game. You’d lose your seat, and opening the link again would join you as a new visitor.'}),go,btn('Keep it',roomList))}
 function roomList(){
   sheet(el('h2',{textContent:'Your link games'}),el('p',{textContent:'As they were when you last looked. Open one to see new moves.'}),
-    ...Rooms.all().map(r=>el('button',{type:'button',className:'btn lv',onclick:()=>startNet(r)},el('b',{textContent:r.watch?r.with:r.joined?'Against '+r.with:'Waiting for a friend'}),
-      el('span',{textContent:r.over?'Finished':r.watch?'Watching':(r.pend?'Move waiting to send':r.turn?'Your turn':'Their turn')+(r.n?', '+r.n+' moves in':'')}))),
+    ...Rooms.all().map(r=>el('div',{className:'row'},el('button',{type:'button',className:'btn lv',onclick:()=>startNet(r)},el('b',{textContent:r.watch?r.with:r.joined?'Against '+r.with:'Waiting for a friend'}),
+      el('span',{textContent:r.over?'Finished':r.watch?'Watching':(r.pend?'Move waiting to send':r.turn?'Your turn':'Their turn')+(r.n?', '+r.n+' moves in':'')})),binBtn(r))),
     btn('New game',newOnline,true),btn('Cancel',shut))}
 function newOnline(){
   if(!relayHost)return sheet(el('h2',{textContent:'No relay set up'}),el('p',{textContent:'Add your relay’s address near the top of the code in index.html to play by link.'}),btn('OK',shut,true));
@@ -873,7 +883,7 @@ function newOnline(){
   sheet(el('h2',{textContent:'New game by link'}),el('p',{textContent:'Play together, or take turns whenever suits. The game waits for you both.'}),
     el('label',{htmlFor:'nm',textContent:'Your name'}),inp,el('label',{textContent:'Your side'}),seg,...bugSeg(),
     btn('Create the link',()=>{const n=cleanName(inp.value);store.set('name',cleanName(inp.value));const me=side===2?Math.random()<.5?0:1:side;
-      startNet({code:rid(10),key:rid(26),token:rid(26),start:{t:'start',ext:wantExt(),side:me,name:n||'Host'}});shareSheet()},true),btn('Cancel',shut))}
+      startNet({mine:true,code:rid(10),key:rid(26),token:rid(26),start:{t:'start',ext:wantExt(),side:me,name:n||'Host'}});shareSheet()},true),btn('Cancel',shut))}
 function startNet(r){load([],r.start&&r.start.ext);M.me=-1;M.names=[...SIDE];M.on=[false,false];M.watch=0;
   M.link=location.href.split('#')[0]+'#'+r.code+'-'+r.key;history.replaceState(null,'','#'+r.code+'-'+r.key);enter('net');Rooms.put(r);Net.open(r)}
 function netSheet(){const p=el('p',{id:'netLog',textContent:Net.log.join('\n'),style:'white-space:pre-wrap;font-size:14px;color:var(--bone);-webkit-user-select:text;user-select:text'});
@@ -1014,12 +1024,18 @@ const Net=(()=>{
     const p=N.pend;if(p){if(p.g!==G.g||p.n!==S.acts.length)N.pend=null;else if(N.ok&&!sent){sent=true;add(p)}}
     keep();ui();frameHive()}
   function keep(){if(!room)return;const r=room;r.pend=N.pend;r.at=Date.now();
-    if(G){r.with=M.me<0?names().join(' v '):names()[M.me^1];r.watch=M.me<0;r.turn=M.me===S.turn;r.n=S.acts.length;r.over=S.winner!==null;r.joined=N.taken}
+    if(G){r.with=M.me<0?names().join(' v '):names()[M.me^1];r.watch=M.me<0;r.mine=seat==='a';r.turn=M.me===S.turn;r.n=S.acts.length;r.over=S.winner!==null;r.joined=N.taken}
     Rooms.put(r)}
   N.move=a=>{N.pend={t:'act',g:G.g,n:S.acts.length,a};sent=false;show()};
   N.again=()=>{if(N.ok){add({t:'again',g:G.g});shut()}else toast('You’re offline. Try again in a moment')};
   N.reseat=()=>{tx({k:'free'});toast(here.w?'Seat handed over':'The next person to open your link gets the seat')};
   N.owner=()=>seat==='a';
+  // delete a game from the relay without opening it
+  N.erase=r=>new Promise(done=>{let w,t=setTimeout(()=>end('fail'),10000);const end=x=>{clearTimeout(t);done(x);try{w.close()}catch(e){}};
+    try{w=new WebSocket('wss://'+relayHost+'/r/'+r.code+'/play')}catch(e){return end('fail')}
+    w.onopen=()=>w.send(JSON.stringify({k:'hi',key:r.token,since:0}));w.onclose=()=>end('fail');
+    w.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch(_){return}
+      if(m.k==='ok'){if(m.seat==='a')w.send('{"k":"del"}');else end('notmine')}else if(m.k==='deleted'||m.k==='none')end('gone')}});
   return N})();
 let hidAt=0;
 document.addEventListener('visibilitychange',()=>{if(document.hidden)hidAt=Date.now();else{last=0;kick();if(!Net.ok||Date.now()-hidAt>2000)Net.wake()}});

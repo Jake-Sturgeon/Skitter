@@ -117,6 +117,11 @@ export class Room extends DurableObject {
       this.meta.b = w ? w.me.h : null;
       await this.ctx.storage.put("meta", this.meta);
       this.seats();
+    } else if (m.k === "del" && seat === "a") { // only the creator can delete a game, and it goes for everyone
+      const people = this.people();
+      this.meta = null; this.count = 0;
+      await this.ctx.storage.deleteAll();
+      for (const p of people) { p.ws.serializeAttachment({ at: 0 }); send(p.ws, { k: p.ws === ws ? "deleted" : "none" }); end(p.ws, 4004, "deleted"); }
     } else if (m.k === "add" && seat) {
       if (!isEntry(m.d)) return this.drop(ws);
       if (this.count >= MAX_ENTRIES) return send(ws, { k: "worn" });
